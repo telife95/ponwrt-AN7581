@@ -1,0 +1,3 @@
+# 统一委托给单一幂等调优脚本（避免与 sysctl.d / hotplug / honk-ppe-gate 互踩）
+[ -x /usr/libexec/ponwrt-net-tuning.sh ] && /usr/libexec/ponwrt-net-tuning.sh
+exit 0

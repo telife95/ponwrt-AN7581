@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+# add_sonic_fullcone.sh — Apply SONiC fullcone NAT patches to this OpenWrt source tree
+#
+# Upstream patches are fetched live from https://github.com/mufeng05/openwrt-sonic-fullcone
+# (kernel 984-987, iptables 901, firewall4 001, firewall3 001, luci-app-firewall
+# patch + zh_Hans translation), so the tree always tracks the upstream project.
+#
+# Tree-local adapter layer (NOT touched by this script):
+#   - package/network/config/firewall4/patches/003/004/005  (ponwrt honk/tun/bridge patches, 004 rebased onto the sonic fw4.uc)
+#   - package/libs/libnftnl/patches/001-...  (libnftnl 1.3.2-adapted fullcone expression; the upstream sonic patch targets 1.3.1 and does not apply on 1.3.2 — netlink attrs are identical)
+#   - package/network/utils/nftables/patches/002-...  (nftables 1.1.7-adapted CLI keyword; upstream sonic 002 targets an older tree, 003 JSON/optimizer intentionally skipped — fw4 drives nft via the CLI parser only)
+#
+# Usage:
+#   cd /path/to/AN7581-sonic-fullcone && bash ./scripts/add_sonic_fullcone.sh
+#
+# Prerequisites:
+#   - OpenWrt source tree with kernel 6.6 / 6.12 / 6.18
+#   - ./scripts/feeds update -a && ./scripts/feeds install -a  (for the LuCI patch)
+#   - git installed
+
+set -e
+
+REPO="https://github.com/mufeng05/openwrt-sonic-fullcone"
+
+# --- Check required tools ---
+for tool in git; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "Error: '$tool' is required but not found in PATH."
+        exit 1
+    fi
+done
+
+# --- Check environment ---
+if ! [ -d "./package" ] || ! [ -d "./target" ]; then
+    echo "Error: please run this script from the root of an OpenWrt source tree."
+    exit 1
+fi
+
+# --- Clone repo to temp dir ---
+TMPDIR=$(mktemp -d)
+trap 'rm -rf "$TMPDIR"' EXIT
+
+echo "Cloning $REPO ..."
+if ! git clone --depth=1 --single-branch "$REPO" "$TMPDIR/sonic-fullcone" 2>&1; then
+    echo "Error: failed to clone $REPO"
+    echo "Check your network connection and try again."
+    exit 1
+fi
+SRC="$TMPDIR/sonic-fullcone"
+
+# Install a patch with LF line endings: upstream files may be checked out as
+# CRLF on machines with core.autocrlf=true, and quilt/git-apply on the Linux
+# build side requires LF. sed streams the file, normalizing EOL harmlessly.
+install_patch() {
+    sed 's/\r$//' "$1" > "$2"
+}
+
+# --- Detect kernel versions ---
+kernel_versions=""
+for f in ./include/kernel-[0-9]*; do
+    [ -f "$f" ] && kernel_versions="$kernel_versions $(basename "$f" | sed 's/kernel-//')"
+done
+if [ -z "$kernel_versions" ]; then
+    for f in ./target/linux/generic/kernel-[0-9]*; do
+        [ -f "$f" ] && kernel_versions="$kernel_versions $(basename "$f" | sed 's/kernel-//')"
+    done
+fi
+kernel_versions="$(echo "$kernel_versions" | xargs)"
+
+if [ -z "$kernel_versions" ]; then
+    echo "Error: cannot detect kernel version."
+    exit 1
+fi
+echo "Detected kernel versions: $kernel_versions"
+
+applied=0
+skipped=0
+
+# --- Kernel patches (upstream) ---
+#   984: nf_nat_core fullcone (SONiC core, 3-tuple hash, with the fixes submitted to SONiC)
+#   985: xt_MASQUERADE FULLCONE target (iptables, PRE+POST hooks)
+#   986: nft_masq fullcone expression (nftables, PRE+POST hooks)
+#   987: fixes on top of 984 that are not part of the SONiC patch
+for kv in $kernel_versions; do
+    hack_dir="./target/linux/generic/hack-$kv"
+    if [ -d "$hack_dir" ]; then
+        # Idempotent: drop previously applied sonic patches before re-copying
+        rm -f "$hack_dir"/98[4-7]-*sonic-fullcone*.patch 2>/dev/null || true
+        install_patch "$SRC/kernel/984-add-sonic-fullcone-support.patch"  "$hack_dir/984-add-sonic-fullcone-support.patch"
+        install_patch "$SRC/kernel/985-add-sonic-fullcone-to-ipt.patch"   "$hack_dir/985-add-sonic-fullcone-to-ipt.patch"
+        install_patch "$SRC/kernel/986-add-sonic-fullcone-to-nft.patch"   "$hack_dir/986-add-sonic-fullcone-to-nft.patch"
+        install_patch "$SRC/kernel/987-sonic-fullcone-fix-races-and-drops.patch" "$hack_dir/987-sonic-fullcone-fix-races-and-drops.patch"
+        echo "[kernel]   hack-$kv: applied (984+985+986+987)"
+        applied=$((applied + 4))
+    else
+        echo "[kernel]   hack-$kv: directory not found, skipped"
+        skipped=$((skipped + 4))
+    fi
+done
+
+# --- iptables: FULLCONE target userspace support (upstream) ---
+if [ -d "./package/network/utils/iptables" ]; then
+    ipt_dir="./package/network/utils/iptables/patches"
+    mkdir -p "$ipt_dir"
+    install_patch "$SRC/patches/iptables/901-sonic-fullcone.patch" "$ipt_dir/901-sonic-fullcone.patch"
+    echo "[iptables] applied"
+    applied=$((applied + 1))
+else
+    echo "[iptables] not found, skipped"
+    skipped=$((skipped + 1))
+fi
+
+# --- libnftnl: keep the tree-local 1.3.2-adapted patch ---
+# The tree ships package/libs/libnftnl/patches/001-libnftnl-add-fullcone-expression-support.patch
+# (adapted to libnftnl 1.3.2; upstream sonic 001 targets 1.3.1 and would not apply).
+# The netlink attribute layout (NFTA_FULLCONE_FLAGS / REG_PROTO_MIN / REG_PROTO_MAX)
+# is identical to the sonic kernel side (986), so the expression stays compatible.
+if [ -d "./package/libs/libnftnl" ]; then
+    if [ -f "./package/libs/libnftnl/patches/001-libnftnl-add-fullcone-expression-support.patch" ]; then
+        echo "[libnftnl] tree-local 1.3.2-adapted patch kept (upstream patch skipped)"
+        applied=$((applied + 1))
+    else
+        echo "[libnftnl] WARNING: tree-local fullcone patch missing"
+        skipped=$((skipped + 1))
+    fi
+
+    # The libnftnl patch touches src/Makefile.am, making it newer than the pre-generated
+    # src/Makefile.in shipped in the tarball. make then tries to regenerate
+    # Makefile.in with the exact automake version that produced it (automake-1.17
+    # for libnftnl 1.3.1), which does not exist in the build environment --
+    # OpenWrt's own host tools provide automake 1.18.x only. PKG_FIXUP:=autoreconf
+    # regenerates the build system with whatever autotools OpenWrt ships.
+    nftnl_mk="./package/libs/libnftnl/Makefile"
+    if [ -f "$nftnl_mk" ] && ! grep -q '^PKG_FIXUP:=.*autoreconf' "$nftnl_mk"; then
+        awk '!ins && /^include \$\(INCLUDE_DIR\)\/package\.mk/ { print "PKG_FIXUP:=autoreconf"; print ""; ins=1 } { print }' \
+            "$nftnl_mk" > "$nftnl_mk.tmp" && mv "$nftnl_mk.tmp" "$nftnl_mk"
+        echo "[libnftnl] PKG_FIXUP:=autoreconf added to package Makefile"
+    fi
+else
+    echo "[libnftnl] not found, skipped"
+    skipped=$((skipped + 1))
+fi
+
+# --- nftables: keep the tree-local 1.1.7-adapted patch ---
+# The tree ships package/network/utils/nftables/patches/002-nftables-add-fullcone-expression-support.patch
+# (adapted to nftables 1.1.7). The upstream sonic 002 targets an older nftables
+# tree and its 003 (JSON input / nft -o optimizer) is intentionally skipped:
+# fw4 drives nft through the CLI parser, never through the JSON parser or the
+# optimizer.
+if [ -d "./package/network/utils/nftables" ]; then
+    if [ -f "./package/network/utils/nftables/patches/002-nftables-add-fullcone-expression-support.patch" ]; then
+        echo "[nftables] tree-local 1.1.7-adapted patch kept (upstream patch skipped)"
+        applied=$((applied + 1))
+    else
+        echo "[nftables] WARNING: tree-local fullcone patch missing"
+        skipped=$((skipped + 1))
+    fi
+else
+    echo "[nftables] not found, skipped"
+    skipped=$((skipped + 1))
+fi
+
+# --- firewall4 (nftables/fw4): per-zone, per-proto fullcone (upstream) ---
+# Kept under its upstream name; quilt applies it after 001-add-bridge-*.patch
+# (dictionary order) and before 003-firewall4-add-honk-*.patch.
+if [ -d "./package/network/config/firewall4" ]; then
+    fw4_dir="./package/network/config/firewall4/patches"
+    mkdir -p "$fw4_dir"
+    install_patch "$SRC/firewall/firewall4/001-sonic-fullcone.patch" "$fw4_dir/001-sonic-fullcone.patch"
+    echo "[fw4]      applied (001-sonic-fullcone, upstream)"
+    applied=$((applied + 1))
+else
+    echo "[fw4]      not found, skipped"
+    skipped=$((skipped + 1))
+fi
+
+# --- firewall3 (iptables/fw3): per-zone, per-proto fullcone (upstream) ---
+if [ -d "./package/network/config/firewall" ]; then
+    fw3_dir="./package/network/config/firewall/patches"
+    mkdir -p "$fw3_dir"
+    install_patch "$SRC/firewall/firewall3/001-sonic-fullcone.patch" "$fw3_dir/001-sonic-fullcone.patch"
+    echo "[fw3]      applied"
+    applied=$((applied + 1))
+else
+    echo "[fw3]      not found, skipped"
+    skipped=$((skipped + 1))
+fi
+
+# --- LuCI: web interface fullcone options (upstream) ---
+if [ -d "./feeds/luci/applications/luci-app-firewall" ]; then
+    luci_fw_dir="./feeds/luci/applications/luci-app-firewall/patches"
+    mkdir -p "$luci_fw_dir"
+    for patch in "$SRC"/patches/luci-app-firewall/*.patch; do
+        install_patch "$patch" "$luci_fw_dir/$(basename "$patch")"
+    done
+    echo "[luci]     patch applied"
+
+    # Append zh_Hans translations directly to po file (po/ is not in build_dir, patches won't work)
+    zh_po="./feeds/luci/applications/luci-app-firewall/po/zh_Hans/firewall.po"
+    if [ -f "$zh_po" ]; then
+        # Replace a block an earlier run appended, its strings may be stale:
+        # the current block is marked, older ones run from the "Fullcone NAT"
+        # msgid to the "所有协议" msgstr.
+        sed '/^# BEGIN openwrt-sonic-fullcone$/,/^# END openwrt-sonic-fullcone$/d' \
+            "$zh_po" > "$zh_po.tmp" && mv "$zh_po.tmp" "$zh_po"
+        if grep -q '^msgid "Fullcone NAT"$' "$zh_po" && grep -q '^msgstr "所有协议"$' "$zh_po"; then
+            sed '/^msgid "Fullcone NAT"$/,/^msgstr "所有协议"$/d' \
+                "$zh_po" > "$zh_po.tmp" && mv "$zh_po.tmp" "$zh_po"
+        fi
+        sed 's/\r$//' "$SRC/translations/zh_Hans.po" >> "$zh_po"
+        echo "[luci]     zh_Hans translation appended"
+    fi
+    applied=$((applied + 1))
+else
+    echo "[luci]     not found — run './scripts/feeds update -a && ./scripts/feeds install -a' first"
+    skipped=$((skipped + 1))
+fi
+
+echo ""
+echo "=== Done: $applied applied, $skipped skipped ==="
+if [ "$skipped" -gt 0 ]; then
+    echo "Warning: some patches were skipped. Run './scripts/feeds update -a && ./scripts/feeds install -a' and re-run this script if LuCI was skipped."
+fi
+echo ""
+echo "Next steps:"
+echo "  make menuconfig    # no extra options needed"
+echo "  make -j\$(nproc)"
+echo ""
+echo "After flashing, configure via LuCI (Network > Firewall) or UCI:"
+echo ""
+echo "  # Step 1: Enable global gate (required)"
+echo "  uci set firewall.@defaults[0].fullcone='1'"
+echo ""
+echo "  # Step 2: Enable fullcone for wan zone"
+echo "  uci set firewall.@zone[1].fullcone='1'"
+echo ""
+echo "  # Optional: restrict to UDP only"
+echo "  uci add_list firewall.@zone[1].fullcone_proto='udp'"
+echo ""
+echo "  uci commit firewall && /etc/init.d/firewall restart"
+echo ""
+echo "Verify:"
+echo "  # fw4 (nftables)"
+echo "  nft list ruleset | grep fullcone"
+echo "  # fw3 (iptables)"
+echo "  iptables -t nat -L zone_wan_postrouting -n -v | grep FULLCONE"

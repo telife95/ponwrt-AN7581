@@ -1,0 +1,156 @@
+# AN7581-sonic-fullcone 增强版固件 (Linux 6.18 + SONiC Full Cone NAT)
+
+简体中文 | [English](README_en.md)
+
+[![GitHub Actions Build Status](https://img.shields.io/github/actions/workflow/status/telife95/ponwrt-AN7581/build-zn504.yml?branch=sonic-fullcone&style=flat-square&logo=github)](https://github.com/telife95/ponwrt-AN7581/actions)
+[![Latest Release](https://img.shields.io/github/v/release/telife95/ponwrt-AN7581?style=flat-square&logo=github)](https://github.com/telife95/ponwrt-AN7581/releases)
+[![Target](https://img.shields.io/badge/SoC-Airoha%20AN7581-blue?style=flat-square)](https://github.com/telife95/ponwrt-AN7581)
+[![Kernel](https://img.shields.io/badge/Kernel-Linux%206.18-informational?style=flat-square)](https://github.com/telife95/ponwrt-AN7581)
+[![License](https://img.shields.io/badge/License-GPL--2.0-orange?style=flat-square)](LICENSE)
+
+> [!IMPORTANT]
+> **项目定位与测试范围声明**
+> 本项目基于上游 [pbs05/ponwrt](https://github.com/pbs05/ponwrt)（ImmortalWrt / Linux `6.18`）定制增强，并按照 [mufeng05/openwrt-sonic-fullcone](https://github.com/mufeng05/openwrt-sonic-fullcone) 的 README 指示，将 **SONiC 风格全锥形 NAT（Full Cone NAT）** 完整融合进云编译流水线。**所有调优与固件主要围绕 FiberHome HG5585F-CT（电信版）实机编译、调优与验证；其余 11 款 AN7581 PON 型号由多机型配置同批打包提供，均无实机测试。**
+> 刷机前请务必自行备份原厂分区、Wi-Fi 校准（EEPROM）以及 PON / 宽带认证配置。
+
+以下仅聚焦列出本项目相比上游 PonWrt 的核心差异与现已支持的全量型号。
+
+---
+
+## 一、支持的所有 AN7581 型号
+
+CI 编译基于 `CONFIG_TARGET_MULTI_PROFILE=y` 与独立 RootFS 打包镜像。**手动触发（Run workflow）时可在下拉中选择单机型编译**，默认机型为 **FiberHome HG5585F-CU（联通版）**，也可选 `all` 编译全部机型；push 触发保持全部机型同批输出。全部机型同批打包时输出各机型的 `-squashfs-sysupgrade.itb`（系统升级）、`-initramfs-recovery.itb`（U-Boot 恢复）、单文件 `.sha256`、`ponwrt-airoha-an7581.manifest` 及汇总 `sha256sums.txt`：
+
+| 厂商 | 型号 | 镜像 Profile 前缀 | 硬件概况 | 测试状态 |
+| :--- | :--- | :--- | :--- | :--- |
+| **FiberHome** | **HG5585F-CT（电信版）** | `ponwrt-airoha-an7581-fiberhome_hg5585f-ct` | AN7581 + MT7916D Wi-Fi 6 + 2.5G + USB | **主力实机编译与验证** |
+| **FiberHome** | HG5585F-CU（联通版） | `ponwrt-airoha-an7581-fiberhome_hg5585f-cu` | AN7581 + MT7916D Wi-Fi 6 + USB | 同批出包，无实机测试 |
+| **FiberHome** | HG5382A | `ponwrt-airoha-an7581-fiberhome_hg5382a` | AN7581 + 2.5G 有线光猫 | 同批出包，无实机测试 |
+| **FiberHome** | AN4475-G2 | `ponwrt-airoha-an7581-fiberhome_an4475-g2` | AN7581 + 10G xPON / FTTR 平台（注：未默认编入 MT7990 Wi-Fi 7 驱动） | 同批出包，无实机测试 |
+| **ZNXT** | ZN504XG-D | `ponwrt-airoha-an7581-znxt_zn504xg-d` | AN7581 + EN8811H 2.5G 纯有线光猫 | 同批出包（当前以 HG5585F-CT 验证为主） |
+| **ZNXT** | ZN515XG-D | `ponwrt-airoha-an7581-znxt_zn515xg-d` | AN7581 + MT7916D Wi-Fi 6 + 2.5G + USB | 同批出包，无实机测试 |
+| **H3C** | HM2004-DU | `ponwrt-airoha-an7581-h3c_hm2004-du` | AN7581 + MT7916D Wi-Fi 6 + 2.5G + USB | 同批出包，无实机测试 |
+| **Gemtek** | XG2010G | `ponwrt-airoha-an7581-gemtek_xg2010g` | AN7581 + 2.5G / 10G 有线光猫 | 同批出包，无实机测试 |
+| **Nokia** | XG-040G-MD (UBI) | `ponwrt-airoha-an7581-nokia_xg-040g-md-ubi` | AN7581 + 2.5G + USB 光猫 | 同批出包，无实机测试 |
+| **Nokia** | XG-040G-MD (UBI-USB-SFP) | `ponwrt-airoha-an7581-nokia_xg-040g-md-ubi-usb-sfp` | AN7581 + USB-SFP 变体 | 同批出包，无实机测试 |
+| **Nokia** | XG-040G-TF (UBI) | `ponwrt-airoha-an7581-nokia_xg-040g-tf-ubi` | AN7581 有线光猫 | 同批出包，无实机测试 |
+| **Unionman** | UNG00A | `ponwrt-airoha-an7581-unionman_ung00a` | AN7581 + 2.5G 有线光猫 | 同批出包，无实机测试 |
+
+> [!NOTE]
+> `configs/an7581.config` 刻意保持关闭了 3 款无 PON 的海外路由器（`quantum_q1000k-ubi`、`gemtek_w1700k-ubi`、`nokia_valyrian`）。
+
+---
+
+## 二、与上游 PonWrt 的核心差异
+
+### 差异速览
+
+| 模块 | 上游 `pbs05/ponwrt` 默认状态 | 本项目增强与修复 |
+| :--- | :--- | :--- |
+| **Wi-Fi 硬件卸载与 SER 自愈** | 无 WED v1 TX + MT7916 98K NPU 双核快路径及自愈闭环，SER 触发后 NPU 直接退役或 WED 卡死 | **WED v1 TX + 98K NPU 双核快路径 + L1/L2 SER 完整自愈 + `TDMA1` 硬件锁微补丁 + 四核零撞核调度** |
+| **XG-PON / OLT 兼容与参数防丢** | `O5` 稳态偶发 `RX MBI FIFO overrun` 断流（Issue #17）；升级易丢 `/etc/config/pon`；缺冷机激光防抖 | **`patches/05` 自动 `restart_mac` 自愈 + EN7572 冷机防抖 + Web LOID 补零/Wire Bytes + 升级自动防丢** |
+| **PPE 双栈卸载与透明代理** | WAN IPv6 PPPoE / 网桥从端口 PPE 硬件卸载存在缺陷；未集成 Honk eBPF 与 BTF | **修复双栈 PPE 硬件直转 + 剔除 EIP-93 负优化 + 原生集成 `Honk` eBPF / `Tailscale` / ZRAM** |
+| **SONiC Full Cone NAT** | 原始 BCM fullcone（conntrack 期望表方案，仅 UDP，`kmod-nft-fullcone` 独立模块） | **融合 [openwrt-sonic-fullcone](https://github.com/mufeng05/openwrt-sonic-fullcone)：SONiC 内核补丁（conntrack 内生哈希表，TCP+UDP），per-zone / per-proto 粒度控制 + LuCI 原生防火墙页集成** |
+| **IPTV 1302 与组播代理** | 无单线复用网桥 FDB 防翻转与 `br-iptv` 代理开箱支持 | **`patches/03` 关闭组播口学习 + BNG MAC 静态固化 + 预置 `br-iptv` & `rtp2httpd`** |
+| **LuCI 主题与运维观测** | 默认 Bootstrap 主题，缺 AN7581 NPU / HQoS / 温度遥测与异步扫描 | **默认 MaoFan（猫点饭）仪表盘（含 `maofan-collector` 自启修复）+ `Vantage`/`Footstrap` + NPU/温度看板** |
+| **CI 构建流水线** | 独立 Release 构建，未聚合三合一构建缓存 | **`.ccache` + `staging_dir/host*` + `tool*` 三合一缓存 + 缓存轮转 + 全 12 款 PON 镜像自动归档** |
+
+### 1. Wi-Fi 6 硬件加速（WED v1 TX + 98K NPU RX）与 SER L1/L2 自愈
+* **完整 98K NPU + WED v1 卸载栈**：引入内核补丁 `990–997`、`948` 与 `mt76` 补丁 `130–137`，默认启用 WED1 TX 卸载（`wed_enable=Y`、`wed_red_enable=Y`）与 MT7916 98K NPU 双核快路径 RX（`npu_enable=Y`、`npu_fast_flag=Y`），并将 Non-Cacheable DMA 替换为逐描述符 Cacheable `GFP_DMA32` 页；上述 4 个开关均可在 `/etc/modules.d/mt7915e` 免重刷切换。
+* **多核 `TDMA1` 死锁加固**：内核 `948` 补丁开启 PSE Port 7 共享缓冲池（清零 `REG_FE_PSE_FC_CFG BIT(23)`），配合 `package/firmware/airoha-en7581-mt7916-npu-firmware/patch_tdma_lock.py` 为 98K 固件注入 `lock_id=10` 硬件互斥锁、`pkt_idx`/`len` 边界检查与写门铃前 `fence iorw, iorw`。
+* **打通 L1 SER 与 L2 Full Reset 自愈**：
+  * `997` 补丁保留 SER 期间的 `MT_INT_MCU_CMD` 透传，补全 WDMA `RX_INFO{1,2,3}_PRERES`，使用 `dev->running` 门控 `EXT_INT_MASK`，并移除 `mtk_wed_tx_ring_setup()` 中误覆写 `MTK_WED_RING_TX(idx)` 基址导致 5GHz TX 卡死的缺陷代码；
+  * `137` 补丁取消 SER 时永久置 `retired=true` 的限制，改为重编程 NPU RX 环与快路径标志；L2 全复位先停 WED 并排空 98K PCIe 事务再执行 `mt7915_wfsys_reset()`（消除 `PCIe AER CmpltTO`），并在之后对称恢复 `MT_WFDMA_HOST_CONFIG_WED` 与 `MT_WFDMA_WED_RING_CONTROL`。
+* **免配置校准与四核零撞核中断亲和**：`10-mt7916-an-eeprom`（`START=08`）自动提取并校验 `factory` 校准，`mt7916-cpu-affinity.sh` 与 `ponwrt-net-tuning.sh` 实行 `board_name` 机型白名单隔离（不误伤其余型号），将 `mt7915e`+2.4G NPU+PON / `airoha_eth` / 5G NPU / `mt76-tx` 隔离至 CPU0–CPU3，并对 `phy1-ap0` 精准启用 `rps_cpus=3`。
+
+### 2. XG-PON / EPON 链路自愈、OLT 兼容与参数防丢
+* **XG-PON `O5` MBI Overrun 自愈（`patches/05`）**：针对上游 `openwrt-pon-drivers` Issue #17，在 `O5` 稳态下监控持续超过 5s 且累计 >= 10 次的 `RX MBI FIFO overrun` 自动执行 `restart_mac`（带 60s 冷却与 `xgpon_rx_overrun_recovery` 模块参数开关）。
+* **OLT 认证增强（`patches/01`, `02`）**：集成 EN7572 激光冷启动采样防抖保护；LuCI 支持切换 24 字节 LOID 补零方向并直显 16 进制 Wire Bytes 报文。
+* **认证参数自动守护**：内置 `/usr/sbin/backup-fiberhome-pon.sh` 与 `/usr/sbin/restore-fiberhome-pon.sh`，自动将 `/etc/config/pon`、Honk 与 Tailscale 配置目录写入 `/etc/sysupgrade.conf` 白名单。
+
+### 3. SONiC Full Cone NAT（本项目的核心增量）
+
+按照 [openwrt-sonic-fullcone](https://github.com/mufeng05/openwrt-sonic-fullcone) 的 README 一键安装指引融合，并完成与本仓库原有 BCM fullcone 体系的**完全替换**（两者内核补丁互斥，不可共存）：
+
+* **内核层替换**：移除 BCM fullcone 全套（`982/983/985` + coolsnowwolf `984` 预留补丁）与独立 `kmod-nft-fullcone` 模块，改用 SONiC 官方内核补丁 `984-987`（映射存于 conntrack 内生哈希表 `nat_by_manip_src`，RCU/按桶加锁，TCP+UDP 全支持，无额外 .ko）。
+* **防火墙层替换**：`firewall4` 的 ImmortalWrt 版 fullcone 补丁（全局开关版）移除，CI 时由脚本放入 sonic 上游 `001-sonic-fullcone.patch`（per-zone、per-proto 粒度，实时跟随上游），原有 `Honk PPE 门控`、`TUN 排除`、`bridge flowtable Wi-Fi offload` 三条 ponwrt 专属补丁全部重新适配保留（003/004/005，基于 sonic 应用后的 fw4.uc）。
+* **用户态替换**：iptables 加入 `FULLCONE` target（901），fw3 的 `fullconenat.patch` 替换为 sonic 版；LuCI 集成进原生防火墙页（CI 中由 `scripts/add_sonic_fullcone.sh` 在 feeds 安装后应用，含 zh_Hans 翻译）。libnftnl / nftables 保留树内 1.3.2 / 1.1.7 适配版 fullcone 表达式补丁（sonic 上游补丁基于更旧版本无法应用，netlink 属性完全一致）。
+* **默认状态保持**：`defaults.fullcone` 默认 `0`（与原项目一致，保证 PPE 硬件直转稳定），需按需开启：
+
+```bash
+# 1. 打开全局总开关（必须）
+uci set firewall.@defaults[0].fullcone='1'
+# 2. 对 wan zone 启用 fullcone
+uci set firewall.@zone[1].fullcone='1'
+# 3. 可选：仅对 UDP 启用（推荐用于游戏/P2P）
+uci add_list firewall.@zone[1].fullcone_proto='udp'
+# 应用与验证
+uci commit firewall && /etc/init.d/firewall restart
+nft list ruleset | grep fullcone
+```
+
+> 补丁来源：CI 编译时由 `scripts/add_sonic_fullcone.sh` 从 [mufeng05/openwrt-sonic-fullcone](https://github.com/mufeng05/openwrt-sonic-fullcone) **实时 clone 并应用**（内核 984-987、iptables 901、fw4/fw3 001、LuCI 补丁与 zh_Hans 翻译，始终跟随上游）；树内仅保留本项目特有的适配层——`firewall4/patches/003-005`（Honk/TUN/bridge，004 已基于 sonic fw4.uc 重排）与 `libnftnl` 1.3.2、`nftables` 1.1.7 适配版 fullcone 表达式补丁（netlink 属性与 sonic 内核侧一致）。详细技术说明见上游 [README](https://github.com/mufeng05/openwrt-sonic-fullcone#readme)。
+
+### 4. PPE 双栈硬件流卸载、网络调优与透明代理
+* **双栈 PPE 硬件加速修复**：通过 `931`、`932`、`991`、`996` 等内核补丁修复 WAN IPv6 PPPoE 与网桥从端口 PPE 硬件流卸载，默认开启 `flow_offloading=1`、`flow_offloading_hw=1`，保持 `fullcone=0` 与 `packet_steering=0` 确保稳定硬件直转。
+* **剔除 EIP-93 负优化**：关闭 `kmod-crypto-hw-eip93` 与 `cryptodev`，避免 DMA 刷脏和优先级倒挂，释放 4 核 ARMv8 NEON 用于加解密与代理。
+* **Honk eBPF 与轻量 VPN**：内核开启 `DEBUG_INFO_BTF`、`KPROBES`、`BPF_EVENTS`、`nfnetlink_queue`、`veth`，原生集成 `honk`、`luci-app-honk` 与 `/usr/libexec/honk-ppe-gate.sh`（按 mark 门控防止劫持流被 PPE 误接管），并预装 `tailscale`、`ddns-scripts-cloudflare`、`zram-swap` (`lzo-rle`) 与 cgroup 内存护栏。
+* **内核网络栈调优**：16MB（`16777216`）核心缓冲区、`netdev_max_backlog=16384`、SSDP/WSD 全链路 `NOTRACK`、禁用 `br-lan` IGMP Snooping 保护 mDNS/HomeKit、通告 LAN IPv6 RA Path MTU=1492 匹配 PPPoE、局域网 NTP 重定向、SoC 满频 `performance` (1.2GHz) 调度与默认 `2.4G`/`5G` 稳定性参数收敛。
+
+### 5. IPTV 1302 根治与 `rtp2httpd` 代理
+* **FDB 翻转黑洞根治（`patches/03`）**：强制组播端口关闭 MAC 学习（`learning=0` + `isolate=1`），并在业务口探测锁定上游 BNG MAC 写入静态 FDB 条目，消除单线复用下组播覆写业务 FDB 导致的 Error 1302。
+* **开箱即用代理网桥**：预置 `br-iptv`（`pon0.45` + `pon0.50`）与 `rtp2httpd`（监听 `4022` 端口，内置 `/www/iptv.m3u` 并由热插拔脚本随 LAN IP 自动同步）。
+
+### 6. LuCI 主题与运维观测增强
+* **默认 MaoFan（猫点饭）仪表盘**：集成 `maofan-data`、`luci-theme-maofan`、`luci-app-maofan` 并设为默认主题（修复上游包 `/etc/init.d/maofan-collector` 权限为 `0755` 确保开机自启），保留 **Vantage** 与 **Footstrap** 主题可选。
+* **硬件状态与实用工具**：集成 `luci-app-airoha-npu`（修正 NPU 回送计数误报）、`luci-app-hqos`、`luci-app-cpufreq`、`luci-app-diskman`、`luci-app-ttyd`（`lws 5.1` 修复）、uHTTPd `443` HTTPS 监听、`kmod-mtd-rw`、`ethtool`/`iperf3`，以及 `rpcd` 异步扫描（`133`）与刷机断连等待修复（`patches/04`）。
+
+### 7. CI/CD 构建增强
+* 工作流 [build-zn504.yml](.github/workflows/build-zn504.yml) 采用 Ubuntu 24.04 + `.ccache` + `staging_dir/host*` + `staging_dir/tool*` 三合一缓存及 `cache-rollover` 旧缓存轮转，构建前自动应用 SONiC fullcone 补丁（`scripts/add_sonic_fullcone.sh`）；**手动触发支持下拉选择单机型编译（默认 FiberHome HG5585F-CU，可选 `all` 全机型）**，push 触发保持全机型同批输出。
+
+---
+
+## 三、刷机与源码编译要点
+
+### 保留配置命令行升级（推荐，切勿加 `-n`）
+> 上传必须带 `-O`（OpenWrt Dropbear 默认无 SFTP），请先根据设备型号核对下载的 `.itb` 文件名及 `.sha256` 校验值。
+
+```bash
+scp -O <firmware-name>-squashfs-sysupgrade.itb root@192.168.1.1:/tmp/sysupgrade.itb
+ssh root@192.168.1.1 "sysupgrade -T /tmp/sysupgrade.itb"
+ssh root@192.168.1.1 "/sbin/sysupgrade /tmp/sysupgrade.itb"
+```
+
+Web 升级可在 **系统 -> 备份/升级** 上传对应机型的 `-squashfs-sysupgrade.itb` 并保持勾选 **保留配置**；救砖可通过 U-Boot Web 刷入对应机型的 `-initramfs-recovery.itb`。
+
+### 源码编译（Ubuntu 22.04 / 24.04）
+
+```bash
+git clone -b sonic-fullcone https://github.com/telife95/ponwrt-AN7581.git AN7581-sonic-fullcone
+cd AN7581-sonic-fullcone
+
+./scripts/feeds update -a
+./scripts/feeds install -a
+bash ./scripts/customize.sh
+bash ./scripts/add_sonic_fullcone.sh
+
+./scripts/kconfig.pl + configs/an7581.config configs/release.config > .config
+make defconfig
+make download -j$(nproc)
+make -j$(nproc) || make -j1 V=s
+```
+
+输出目录位于 `bin/targets/airoha/an7581/`。
+
+---
+
+## 四、致谢 (Acknowledgements)
+
+- **[pbs05/ponwrt](https://github.com/pbs05/ponwrt)**：上游源码底座与 Airoha AN7581/AN7583 驱动基础。
+- **[mufeng05/openwrt-sonic-fullcone](https://github.com/mufeng05/openwrt-sonic-fullcone)**：SONiC 全锥形 NAT 的 OpenWrt 集成方案（内核补丁、fw4/fw3、LuCI 与中文翻译），本项目按其 README 指引融合。
+- **[sonic-net/sonic-linux-kernel](https://github.com/sonic-net/sonic-linux-kernel)**：SONiC fullcone NAT 原始内核补丁（Akhilesh Samineni / Broadcom）。
+- **[huladabang/luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan)**：MaoFan（猫点饭）LuCI 主题与统计仪表盘组件。
+- **[1018ji/build-ponwrt-daily](https://github.com/1018ji/build-ponwrt-daily)** & **[legna05](https://github.com/legna05)**：CI Ccache 与工具链缓存架构实践。
+- **[LeoooChen/PonWRT-TYFZA1](https://github.com/LeoooChen/PonWRT-TYFZA1)** & **[Kahen/PonWrt-CI-UBI](https://github.com/Kahen/PonWrt-CI-UBI)**：网络缓冲/流卸载参考、SoC 温度 RPC 与分区工具经验。
+- **[NNdroid](https://github.com/NNdroid)** & **[oenhu](https://github.com/oenhu)**：激光防抖/LOID 补丁及网口优化参考。
+- **[daeuniverse/honk](https://github.com/daeuniverse/honk)**、**[stackia/rtp2httpd](https://github.com/stackia/rtp2httpd)**、**[rchen14b/luci-app-airoha-npu](https://github.com/rchen14b/luci-app-airoha-npu)**、**[VizzleTF/luci-theme-footstrap](https://github.com/VizzleTF/luci-theme-footstrap)**、**[ImmortalWrt](https://github.com/immortalwrt/immortalwrt)** & **[OpenWrt](https://github.com/openwrt/openwrt)**。
